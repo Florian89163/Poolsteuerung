@@ -1,0 +1,237 @@
+blueprint:
+  name: Solar Pool Steuerung V6 (mit Manuell + Overheat Control)
+  description: >
+    Profi-Solarsteuerung mit:
+    - Automatik Ein/Aus
+    - Überhitzung Ein/Aus
+    - Ziel + Max Temperatur
+    - Differenzregelung
+    - Mindestlaufzeit
+
+  domain: automation
+
+  input:
+
+    solar_sensor:
+      name: Solarfühler
+      selector:
+        entity:
+          domain: sensor
+
+    pool_sensor:
+      name: Poolfühler
+      selector:
+        entity:
+          domain: sensor
+
+    pump_switch:
+      name: Pumpenschalter
+      selector:
+        entity:
+          domain: switch
+
+    auto_enable:
+      name: Automatik aktiv
+      selector:
+        entity:
+          domain: input_boolean
+
+    overheat_enable:
+      name: Überhitzung aktiv
+      selector:
+        entity:
+          domain: input_boolean
+
+    target_pool_temp:
+      name: Zieltemperatur Pool (input_number Helper)
+      selector:
+        entity:
+          domain: input_number
+
+    max_pool_temp:
+      name: Maximaltemperatur Pool (°C)
+      default: 32
+      selector:
+        number:
+          min: 10
+          max: 45
+          step: 0.5
+
+    delta_on:
+      name: Einschalten bei Differenz (°C)
+      default: 3
+      selector:
+        number:
+          min: 0
+          max: 15
+          step: 0.5
+
+    delta_off:
+      name: Ausschalten bei Differenz (°C)
+      default: 1
+      selector:
+        number:
+          min: 0
+          max: 15
+          step: 0.5
+
+    overheat_temp:
+      name: Überhitzung Solar (°C)
+      default: 60
+      selector:
+        number:
+          min: 30
+          max: 120
+          step: 1
+
+    min_runtime:
+      name: Mindestlaufzeit (Minuten)
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 120
+          step: 1
+
+mode: single
+
+trigger:
+  - platform: time_pattern
+    seconds: "/30"
+
+variables:
+
+  solar_sensor: !input solar_sensor
+  pool_sensor: !input pool_sensor
+  pump_switch: !input pump_switch
+
+  solar_temp: "{{ states(solar_sensor) | float(0) }}"
+  pool_temp: "{{ states(pool_sensor) | float(0) }}"
+  delta: "{{ solar_temp - pool_temp }}"
+
+  auto_enable: !input auto_enable
+  overheat_enable: !input overheat_enable
+
+  target_pool_temp: !input target_pool_temp
+  target: "{{ states(target_pool_temp) | float(28) }}"
+  max_temp: !input max_pool_temp
+
+  delta_on: !input delta_on
+  delta_off: !input delta_off
+
+  overheat_temp: !input overheat_temp
+  min_runtime: !input min_runtime
+
+  pump_is_on: "{{ is_state(pump_switch, 'on') }}"
+
+  sensors_ok: "{{ has_value(solar_sensor) and has_value(pool_sensor) }}"
+
+  runtime_seconds: >
+    {% if pump_is_on %}
+      {{ (as_timestamp(now()) -
+          as_timestamp(states[pump_switch].last_changed)) | int(0) }}
+    {% else %}
+      0
+    {% endif %}
+
+  min_runtime_seconds: "{{ (min_runtime | int(0)) * 60 }}"
+
+action:
+
+  - choose:
+
+      #################################################################
+      # 🟢 Automatik AUS → alles stoppen
+      #################################################################
+
+      - conditions:
+          - condition: template
+            value_template: "{{ not is_state(auto_enable, 'on') }}"
+        sequence:
+          - service: switch.turn_off
+            target:
+              entity_id: !input pump_switch
+
+      #################################################################
+      # ⚠️ Sensorausfall → Pumpe aus (Fail-Safe)
+      #################################################################
+
+      - conditions:
+          - condition: template
+            value_template: "{{ not sensors_ok }}"
+        sequence:
+          - service: switch.turn_off
+            target:
+              entity_id: !input pump_switch
+
+      #################################################################
+      # 🔥 Überhitzung (nur wenn aktiv)
+      #################################################################
+
+      - conditions:
+          - condition: template
+            value_template: "{{ is_state(auto_enable, 'on') }}"
+
+          - condition: template
+            value_template: "{{ is_state(overheat_enable, 'on') }}"
+
+          - condition: template
+            value_template: "{{ solar_temp >= overheat_temp }}"
+
+          - condition: template
+            value_template: "{{ pool_temp < max_temp }}"
+
+        sequence:
+          - service: switch.turn_on
+            target:
+              entity_id: !input pump_switch
+
+      #################################################################
+      # ☀️ Normalbetrieb
+      #################################################################
+
+      - conditions:
+          - condition: template
+            value_template: "{{ is_state(auto_enable, 'on') }}"
+
+          - condition: template
+            value_template: "{{ delta >= delta_on }}"
+
+          - condition: template
+            value_template: "{{ pool_temp < target }}"
+
+          - condition: template
+            value_template: "{{ pool_temp < max_temp }}"
+
+        sequence:
+          - service: switch.turn_on
+            target:
+              entity_id: !input pump_switch
+
+      #################################################################
+      # 🌙 AUS mit Mindestlaufzeit
+      #################################################################
+
+      - conditions:
+          - condition: template
+            value_template: "{{ pump_is_on }}"
+
+          - condition: template
+            value_template: >
+              {{
+                is_state(auto_enable, 'on')
+                and (
+                  pool_temp >= target
+                  or pool_temp >= max_temp
+                  or delta <= delta_off
+                )
+              }}
+
+          - condition: template
+            value_template: >
+              {{ runtime_seconds >= min_runtime_seconds }}
+
+        sequence:
+          - service: switch.turn_off
+            target:
+              entity_id: !input pump_switch
