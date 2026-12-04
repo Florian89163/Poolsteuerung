@@ -1,0 +1,108 @@
+esphome:
+  name: pool-solar
+  friendly_name: Pool_Solar
+ 
+esp32:
+  board: wemos_d1_mini32
+  framework:
+    type: arduino
+    advanced:
+      minimum_chip_revision: "3.1"
+      sram1_as_iram: true
+ 
+# Logging
+logger:
+  level: INFO
+ 
+# Home Assistant API
+api:
+  encryption:
+    key: !secret api_encryption_key
+ 
+ota:
+  - platform: esphome
+    password: !secret ota_password
+ 
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+ 
+  ap:
+    ssid: "Pool-Solar Fallback Hotspot"
+    password: !secret ap_password
+ 
+captive_portal:
+ 
+# ─────────────────────────────────────────────
+# SPI-Bus für MAX31865
+# ─────────────────────────────────────────────
+spi:
+  clk_pin: GPIO18   # SCK  – D5
+  miso_pin: GPIO19  # MISO – D6 (SDO am MAX31865)
+  mosi_pin: GPIO23  # MOSI – D7 (SDI am MAX31865)
+ 
+# ─────────────────────────────────────────────
+# 1-Wire Bus für DS18B20
+# ─────────────────────────────────────────────
+one_wire:
+  - platform: gpio
+    pin: GPIO5   # D3 – 4,7 kΩ Pull-up nach 3.3V erforderlich!
+# ─────────────────────────────────────────────
+# Sensoren
+# ─────────────────────────────────────────────
+sensor:
+  # PT1000 Dachtemperatur via MAX31865
+  - platform: max31865
+    name: "Pool Dachtemperatur"
+    id: pool_dachtemperatur
+    cs_pin: GPIO4
+    reference_resistance: 4300   # 4300 Ω für PT1000 (430 Ω für PT100)
+    rtd_nominal_resistance: 1000 # PT1000 = 1000 Ω bei 0 °C
+    rtd_wires: 2                 # 2-, 3- oder 4-Draht – je nach Verkabelung anpassen
+    filters:
+      - sliding_window_moving_average:
+          window_size: 5
+          send_every: 1
+      - lambda: return x;        # Offset-Korrektur hier eintragen, z. B.: return x - 0.5;
+    unit_of_measurement: "°C"
+    accuracy_decimals: 2
+    icon: mdi:thermometer-water
+    device_class: temperature
+    state_class: measurement
+    update_interval: 30s
+   # DS18B20 Wassertemperatur (im Pool)
+  - platform: dallas_temp
+    name: "Pool Wassertemperatur"
+    id: pool_wassertemperatur
+    # Adresse nach erstem Boot aus den Logs kopieren (z. B. 0x28FF123456789012)
+    resolution: 12
+    unit_of_measurement: "°C"
+    accuracy_decimals: 2
+    icon: mdi:pool-thermometer
+    device_class: temperature
+    state_class: measurement
+    update_interval: 60s
+          
+ 
+  # RSSI für Netzwerkdiagnose
+  - platform: wifi_signal
+    name: "WiFi Signal"
+    update_interval: 60s
+    icon: mdi:wifi
+ 
+  # Uptime
+  - platform: uptime
+    name: "Uptime"
+    icon: mdi:clock-outline
+ 
+# ─────────────────────────────────────────────
+# Textsensoren
+# ─────────────────────────────────────────────
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP-Adresse"
+    ssid:
+      name: "WLAN SSID"
+  - platform: version
+    name: "ESPHome Version"

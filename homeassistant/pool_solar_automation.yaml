@@ -1,0 +1,16 @@
+alias: Solar Pool Steuerung V6 (mit Manuell + Overheat Control)
+description: ''
+use_blueprint:
+  path: Pool/pool_temp_v7.yaml
+  input:
+    solar_sensor: sensor.pool_pool_solar_pool_dachtemperatur
+    pool_sensor: sensor.pool_pool_solar_pool_wassertemperatur
+    pump_switch: switch.shelly_pool_heizung
+    auto_enable: input_boolean.pool_temperaturregelung
+    overheat_enable: input_boolean.pool_temperatur_uberhitzung
+    target_pool_temp: input_number.pool_zieltemperatur
+    max_pool_temp: 30
+    delta_on: 20
+    delta_off: 7
+    overheat_temp: 60
+    min_runtime: 3
