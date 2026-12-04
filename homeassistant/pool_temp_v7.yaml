@@ -124,6 +124,8 @@ variables:
 
   pump_is_on: "{{ is_state(pump_switch, 'on') }}"
 
+  sensors_ok: "{{ has_value(solar_sensor) and has_value(pool_sensor) }}"
+
   runtime_seconds: >
     {% if pump_is_on %}
       {{ (as_timestamp(now()) -
@@ -145,6 +147,18 @@ action:
       - conditions:
           - condition: template
             value_template: "{{ not is_state(auto_enable, 'on') }}"
+        sequence:
+          - service: switch.turn_off
+            target:
+              entity_id: !input pump_switch
+
+      #################################################################
+      # ⚠️ Sensorausfall → Pumpe aus (Fail-Safe)
+      #################################################################
+
+      - conditions:
+          - condition: template
+            value_template: "{{ not sensors_ok }}"
         sequence:
           - service: switch.turn_off
             target:
